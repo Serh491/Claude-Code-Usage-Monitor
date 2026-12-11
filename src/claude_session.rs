@@ -3,9 +3,10 @@
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const TAIL_WINDOWS: [u64; 3] = [256 * 1024, 1024 * 1024, 4 * 1024 * 1024];
+const SESSION_STALE_AFTER: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CachedFile {
@@ -37,11 +38,20 @@ impl SessionTokenTracker {
     }
 
     pub fn poll_in(&mut self, projects_dir: &Path) -> u64 {
+        self.poll_in_at(projects_dir, SystemTime::now())
+    }
+
+    fn poll_in_at(&mut self, projects_dir: &Path, now: SystemTime) -> u64 {
         let Some(candidate) = newest_session_file(projects_dir) else {
             self.cached = None;
             self.last_tokens = 0;
             return 0;
         };
+        if is_stale(candidate.modified, now) {
+            self.cached = None;
+            self.last_tokens = 0;
+            return 0;
+        }
         if self.cached.as_ref() == Some(&candidate) {
             return self.last_tokens;
         }
@@ -53,6 +63,16 @@ impl SessionTokenTracker {
             }
             Err(_) => self.last_tokens,
         }
+    }
+}
+
+fn is_stale(modified: Option<SystemTime>, now: SystemTime) -> bool {
+    let Some(modified) = modified else {
+        return true;
+    };
+    match now.duration_since(modified) {
+        Ok(age) => age > SESSION_STALE_AFTER,
+        Err(_) => false,
     }
 }
 
@@ -198,7 +218,6 @@ fn parse_last_usage_tokens(text: &str, skip_first_line: bool) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn parses_real_usage_line_and_skips_ignored_entries() {
@@ -280,24 +299,41 @@ mod tests {
         .unwrap();
 
         let mut tracker = SessionTokenTracker::new();
-        assert_eq!(tracker.poll_in(root.path()), 4_000);
-        assert_eq!(tracker.poll_in(root.path()), 4_000);
+        assert_eq!(tracker.poll_in_at(root.path(), newer_time), 4_000);
+        assert_eq!(tracker.poll_in_at(root.path(), newer_time), 4_000);
 
         let updated_line = concat!(
             "{\"message\":{\"usage\":{\"input_tokens\":1000,",
             "\"cache_read_input_tokens\":30500}}}\n"
         );
+        let updated_time = newer_time + Duration::from_secs(10);
         fs::write(&newer, updated_line).unwrap();
         File::options()
             .write(true)
             .open(&newer)
             .unwrap()
-            .set_modified(newer_time + Duration::from_secs(10))
+            .set_modified(updated_time)
             .unwrap();
-        assert_eq!(tracker.poll_in(root.path()), 31_500);
+        let at_limit = updated_time + SESSION_STALE_AFTER;
+        assert_eq!(tracker.poll_in_at(root.path(), at_limit), 31_500);
+
+        let expired = at_limit + Duration::from_secs(1);
+        assert_eq!(tracker.poll_in_at(root.path(), expired), 0);
+
+        File::options()
+            .write(true)
+            .open(&newer)
+            .unwrap()
+            .set_modified(expired)
+            .unwrap();
+        assert_eq!(tracker.poll_in_at(root.path(), expired), 31_500);
+
+        assert!(is_stale(None, updated_time));
+        assert!(!is_stale(Some(expired), updated_time));
 
         let empty = tempfile::tempdir().unwrap();
-        assert_eq!(tracker.poll_in(empty.path()), 0);
-        assert_eq!(tracker.poll_in(&root.path().join("missing")), 0);
+        let missing = root.path().join("missing");
+        assert_eq!(tracker.poll_in_at(empty.path(), expired), 0);
+        assert_eq!(tracker.poll_in_at(&missing, expired), 0);
     }
 }
