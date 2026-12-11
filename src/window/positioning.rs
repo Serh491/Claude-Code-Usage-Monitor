@@ -418,7 +418,7 @@ pub(super) fn position_custom_theme_internal(
 }
 
 pub(super) fn sync_theme_window_visibility() {
-    let (theme, data, runtime, windows) = {
+    let (theme, data, runtime, claude_hidden, windows) = {
         let state = lock_state();
         let Some(state) = state.as_ref() else {
             return;
@@ -433,6 +433,7 @@ pub(super) fn sync_theme_window_visibility() {
             theme,
             state.data.clone(),
             theme_runtime_from_state(state),
+            state.claude_hidden,
             std::iter::once(state.hwnd)
                 .chain(state.mirror_hwnds.iter().copied())
                 .collect::<Vec<_>>(),
@@ -460,7 +461,8 @@ pub(super) fn sync_theme_window_visibility() {
             let surface_runtime = theme_runtime_for_surface(&theme, surface_index, runtime);
             let has_display =
                 surface_index == 0 || surface.placement.reference.display < display_count;
-            let should_show = has_display
+            let should_show = !claude_hidden
+                && has_display
                 && theme_engine::surface_should_render(
                     &theme,
                     surface_index,
@@ -482,14 +484,7 @@ pub(super) fn sync_theme_window_visibility() {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
             }
-            let _ = ShowWindow(
-                hwnd,
-                if should_show {
-                    SW_SHOWNOACTIVATE
-                } else {
-                    SW_HIDE
-                },
-            );
+            let _ = ShowWindow(hwnd, if should_show { SW_SHOWNA } else { SW_HIDE });
         }
     }
 }

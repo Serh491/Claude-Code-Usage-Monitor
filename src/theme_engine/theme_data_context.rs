@@ -29,6 +29,7 @@ pub struct ThemeRuntime {
     pub antigravity_gemini_enabled: bool,
     pub antigravity_external_enabled: bool,
     pub crossfade_opacity: f64,
+    pub claude_context_tokens: u64,
     host_width: u32,
     host_height: u32,
 }
@@ -47,6 +48,7 @@ impl Default for ThemeRuntime {
             antigravity_gemini_enabled: true,
             antigravity_external_enabled: false,
             crossfade_opacity: 1.0,
+            claude_context_tokens: 0,
             host_width: default_canvas_width(),
             host_height: default_canvas_height(),
         }
@@ -82,6 +84,7 @@ impl ThemeRuntime {
             antigravity_gemini_enabled: agy,
             antigravity_external_enabled: false,
             crossfade_opacity: 1.0,
+            claude_context_tokens: 0,
             host_width: default_canvas_width(),
             host_height: default_canvas_height(),
         }
@@ -96,6 +99,11 @@ impl ThemeRuntime {
         self.antigravity_gemini_enabled = gemini;
         self.antigravity_external_enabled = external;
         self.crossfade_opacity = crossfade_opacity;
+        self
+    }
+
+    pub fn with_claude_context_tokens(mut self, tokens: u64) -> Self {
+        self.claude_context_tokens = tokens;
         self
     }
 
@@ -323,6 +331,10 @@ impl DataContext {
             context.insert_provider("antigravity.external", None, false, runtime.countdown);
             context.insert_provider("active", None, false, runtime.countdown);
         }
+        context.insert(
+            "claude.session.context_tokens",
+            runtime.claude_context_tokens as f64,
+        );
         context
     }
 

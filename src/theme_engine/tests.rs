@@ -4344,3 +4344,57 @@ fn stacked_rows_follows_the_usage_direction_and_reports_every_state() {
         }
     }
 }
+
+#[test]
+fn classic_theme_renders_context_tokens_and_threshold_colors() {
+    let theme = bundled_theme(CLASSIC_THEME_ID)
+        .expect("Classic v1 is built in")
+        .expect("Classic v1 parses");
+    assert!(theme.validate().is_empty());
+
+    let find_layer = |id: &str| {
+        theme.surfaces[0]
+            .children
+            .iter()
+            .find(|object| object.id == id)
+            .expect(id)
+    };
+
+    let base_runtime =
+        ThemeRuntime::from_providers(ProviderSet::from_enabled([ProviderId::Claude]));
+    let base_width = resolve_surface_size(&theme, 0, None, base_runtime).0;
+
+    let expanded_runtime = base_runtime.with_claude_context_tokens(12_400);
+    assert_eq!(
+        resolve_surface_size(&theme, 0, None, expanded_runtime).0,
+        base_width + 56
+    );
+
+    let template = match &find_layer("claude-context-value-normal").content {
+        SceneContent::Text { template, .. } => template.as_str(),
+        other => panic!("expected text content, got {other:?}"),
+    };
+
+    for (tokens, expected_text, expected_layer) in [
+        (850, "850", "claude-context-value-normal"),
+        (12_400, "12.4k", "claude-context-value-normal"),
+        (30_000, "30k", "claude-context-value-warn"),
+        (45_600, "45.6k", "claude-context-value-high"),
+    ] {
+        let runtime = base_runtime.with_claude_context_tokens(tokens);
+        let context = DataContext::from_usage_with_runtime(None, &theme.canvas, runtime);
+        assert_eq!(
+            context.get("claude.session.context_tokens"),
+            Some(tokens as f64)
+        );
+        assert_eq!(format_template(template, &context), expected_text);
+        for candidate in [
+            "claude-context-value-normal",
+            "claude-context-value-warn",
+            "claude-context-value-high",
+        ] {
+            let active = evaluate(&find_layer(candidate).render.0, &context).unwrap() != 0.0;
+            assert_eq!(active, candidate == expected_layer, "{tokens}: {candidate}");
+        }
+    }
+}

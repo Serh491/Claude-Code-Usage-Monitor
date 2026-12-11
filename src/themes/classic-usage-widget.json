@@ -20,7 +20,7 @@
         "offset_x": 0,
         "offset_y": 0
       },
-      "width": "42 + providers.count * (ceil(10 / max(1, providers.count)) * 11 - 1 + 4 + 62) + max(0, providers.count - 1) * 3 + (providers.opencode.enabled + providers.cursor.enabled) * 28 + providers.claude.enabled * claude.model.fable.available * if((providers.claude.enabled && claude.weekly.available && !claude.session.available && claude.model.fable.available), 28 + 28 * (providers.count > 1), 93)",
+      "width": "42 + providers.count * (ceil(10 / max(1, providers.count)) * 11 - 1 + 4 + 62) + max(0, providers.count - 1) * 3 + (providers.opencode.enabled + providers.cursor.enabled) * 28 + providers.claude.enabled * claude.model.fable.available * if((providers.claude.enabled && claude.weekly.available && !claude.session.available && claude.model.fable.available), 28 + 28 * (providers.count > 1), 93) + (providers.claude.enabled && claude.session.context_tokens > 0) * 56",
       "height": "46",
       "mouse_events": {
         "right_click": "show_context_menu(\"classic-v1\")"
@@ -303,7 +303,7 @@
           "id": "claude-usage",
           "name": "Claude Code usage",
           "render": "providers.claude.enabled",
-          "x": "if((providers.claude.enabled && claude.weekly.available && !claude.session.available && claude.model.fable.available), canvas.width - 1 - ((ceil(10 / max(1, providers.count)) * 11 - 1) + 4 + 90 + 28), 41 + providers.cursor.enabled * ((ceil(10 / max(1, providers.count)) * 11 - 1) + 4 + 90 + 3))",
+          "x": "if((providers.claude.enabled && claude.weekly.available && !claude.session.available && claude.model.fable.available), canvas.width - 1 - (providers.claude.enabled && claude.session.context_tokens > 0) * 56 - ((ceil(10 / max(1, providers.count)) * 11 - 1) + 4 + 90 + 28), 41 + providers.cursor.enabled * ((ceil(10 / max(1, providers.count)) * 11 - 1) + 4 + 90 + 3))",
           "width": "if((providers.claude.enabled && claude.weekly.available && !claude.session.available && claude.model.fable.available), (ceil(10 / max(1, providers.count)) * 11 - 1) + 4 + 90 + 28, (ceil(10 / max(1, providers.count)) * 11 - 1) + 4 + 62)",
           "height": "46"
         },
@@ -1063,7 +1063,7 @@
           "id": "fable-provider",
           "name": "Fable weekly meter",
           "render": "providers.claude.enabled && claude.model.fable.available",
-          "x": "canvas.width - 1 - if((providers.claude.enabled && claude.weekly.available && !claude.session.available && claude.model.fable.available), (ceil(10 / max(1, providers.count)) * 11 - 1) + 4 + 90, 90)",
+          "x": "canvas.width - 1 - (providers.claude.enabled && claude.session.context_tokens > 0) * 56 - if((providers.claude.enabled && claude.weekly.available && !claude.session.available && claude.model.fable.available), (ceil(10 / max(1, providers.count)) * 11 - 1) + 4 + 90, 90)",
           "width": "if((providers.claude.enabled && claude.weekly.available && !claude.session.available && claude.model.fable.available), (ceil(10 / max(1, providers.count)) * 11 - 1) + 4 + 90, 90)",
           "height": "46"
         },
@@ -1113,6 +1113,127 @@
             "color": {
               "color": "#B5A8E0FF",
               "light_color": "#5B4B8AFF"
+            }
+          }
+        },
+        {
+          "id": "claude-context-meter",
+          "name": "Claude context tokens",
+          "render": "providers.claude.enabled && claude.session.context_tokens > 0",
+          "x": "canvas.width - 56",
+          "width": "54",
+          "height": "46"
+        },
+        {
+          "id": "claude-context-divider",
+          "name": "Context divider",
+          "render": "1",
+          "parent": "claude-context-meter",
+          "x": "0",
+          "y": "10",
+          "width": "1",
+          "height": "25",
+          "background": {
+            "type": "colour",
+            "colour": {
+              "color": "#505050FF",
+              "light_color": "#A0A0A0FF"
+            }
+          }
+        },
+        {
+          "id": "claude-context-label",
+          "name": "Context label",
+          "render": "1",
+          "parent": "claude-context-meter",
+          "x": "5",
+          "y": "5",
+          "width": "48",
+          "height": "13",
+          "content": {
+            "type": "text",
+            "template": "ctx",
+            "font_family": "Segoe UI",
+            "font_size": "11",
+            "weight": "medium",
+            "rendering": "clear_type",
+            "contrast": "1",
+            "align": "center",
+            "color": {
+              "color": "#888888FF",
+              "light_color": "#404040FF"
+            }
+          }
+        },
+        {
+          "id": "claude-context-value-normal",
+          "name": "Context tokens normal",
+          "render": "claude.session.context_tokens < 30000",
+          "parent": "claude-context-meter",
+          "x": "5",
+          "y": "28",
+          "width": "48",
+          "height": "13",
+          "content": {
+            "type": "text",
+            "template": "{if(claude.session.context_tokens >= 1000, claude.session.context_tokens / 1000, claude.session.context_tokens):#.#}{if(claude.session.context_tokens >= 1000, \"k\", \"\")}",
+            "font_family": "Segoe UI",
+            "font_size": "12",
+            "weight": "medium",
+            "rendering": "clear_type",
+            "contrast": "1",
+            "align": "center",
+            "color": {
+              "color": "#E0E0E0FF",
+              "light_color": "#1A1A1AFF"
+            }
+          }
+        },
+        {
+          "id": "claude-context-value-warn",
+          "name": "Context tokens warning",
+          "render": "claude.session.context_tokens >= 30000 && claude.session.context_tokens < 40000",
+          "parent": "claude-context-meter",
+          "x": "5",
+          "y": "28",
+          "width": "48",
+          "height": "13",
+          "content": {
+            "type": "text",
+            "template": "{if(claude.session.context_tokens >= 1000, claude.session.context_tokens / 1000, claude.session.context_tokens):#.#}{if(claude.session.context_tokens >= 1000, \"k\", \"\")}",
+            "font_family": "Segoe UI",
+            "font_size": "12",
+            "weight": "medium",
+            "rendering": "clear_type",
+            "contrast": "1",
+            "align": "center",
+            "color": {
+              "color": "#F5A623FF",
+              "light_color": "#C77700FF"
+            }
+          }
+        },
+        {
+          "id": "claude-context-value-high",
+          "name": "Context tokens high",
+          "render": "claude.session.context_tokens >= 40000",
+          "parent": "claude-context-meter",
+          "x": "5",
+          "y": "28",
+          "width": "48",
+          "height": "13",
+          "content": {
+            "type": "text",
+            "template": "{if(claude.session.context_tokens >= 1000, claude.session.context_tokens / 1000, claude.session.context_tokens):#.#}{if(claude.session.context_tokens >= 1000, \"k\", \"\")}",
+            "font_family": "Segoe UI",
+            "font_size": "12",
+            "weight": "medium",
+            "rendering": "clear_type",
+            "contrast": "1",
+            "align": "center",
+            "color": {
+              "color": "#E5484DFF",
+              "light_color": "#C62828FF"
             }
           }
         }

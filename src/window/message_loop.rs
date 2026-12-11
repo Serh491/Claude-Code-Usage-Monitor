@@ -74,9 +74,22 @@ pub(super) unsafe extern "system" fn wnd_proc(
             let timer_id = wparam.0;
             match timer_id {
                 TIMER_POLL => {
-                    // Credential discovery can launch WSL and decrypt local
-                    // caches. The poll worker also handles the paused state.
-                    request_scheduled_poll(hwnd);
+                    let hidden = {
+                        let mut state = lock_state();
+                        state.as_mut().is_some_and(|s| {
+                            if s.claude_hidden {
+                                s.poll_deferred_while_hidden = true;
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                    };
+                    if !hidden {
+                        // Credential discovery can launch WSL and decrypt local
+                        // caches. The poll worker also handles the paused state.
+                        request_scheduled_poll(hwnd);
+                    }
                 }
                 TIMER_COUNTDOWN => {
                     render_layered();
@@ -95,11 +108,17 @@ pub(super) unsafe extern "system" fn wnd_proc(
                 }
                 TIMER_RESET_POLL => {
                     let should_poll = {
-                        let state = lock_state();
-                        state
-                            .as_ref()
-                            .map(|s| !s.auth_error_paused_polling)
-                            .unwrap_or(false)
+                        let mut state = lock_state();
+                        state.as_mut().is_some_and(|s| {
+                            if s.claude_hidden {
+                                if !s.auth_error_paused_polling {
+                                    s.poll_deferred_while_hidden = true;
+                                }
+                                false
+                            } else {
+                                !s.auth_error_paused_polling
+                            }
+                        })
                     };
                     if should_poll {
                         request_scheduled_poll(hwnd);
@@ -159,6 +178,45 @@ pub(super) unsafe extern "system" fn wnd_proc(
         }
         WM_APP_SETTINGS_UPDATED => {
             reload_external_settings(hwnd);
+            LRESULT(0)
+        }
+        native_interop::WM_APP_CLAUDE_VISIBILITY => {
+            let hidden = wparam.0 != 0;
+            let mut should_poll = false;
+            {
+                let mut state = lock_state();
+                if let Some(s) = state.as_mut() {
+                    s.claude_hidden = hidden;
+                    if !hidden && (s.poll_deferred_while_hidden || s.data.is_none()) {
+                        s.poll_deferred_while_hidden = false;
+                        should_poll = true;
+                    }
+                }
+            }
+            if hidden {
+                hide_all_widget_surfaces();
+            } else {
+                render_layered();
+                if should_poll {
+                    request_scheduled_poll(hwnd);
+                }
+            }
+            LRESULT(0)
+        }
+        native_interop::WM_APP_CONTEXT_TOKENS_UPDATED => {
+            let tokens = claude_desktop::latest_context_tokens();
+            let hidden = {
+                let mut state = lock_state();
+                if let Some(s) = state.as_mut() {
+                    s.claude_context_tokens = tokens;
+                    s.claude_hidden
+                } else {
+                    true
+                }
+            };
+            if !hidden {
+                render_layered();
+            }
             LRESULT(0)
         }
         WM_APP_REFRESH_NOW => {

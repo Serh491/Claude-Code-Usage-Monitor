@@ -356,7 +356,11 @@ pub(super) fn spawn_taskbar_watchdog() {
 }
 
 pub(super) fn taskbar_collision_action(state: &AppState) -> Option<usize> {
-    if state.dragging || state.pending_drag || state.is_switching_window_style {
+    if state.claude_hidden
+        || state.dragging
+        || state.pending_drag
+        || state.is_switching_window_style
+    {
         return None;
     }
     let taskbar = state.taskbar_hwnd?.to_hwnd();

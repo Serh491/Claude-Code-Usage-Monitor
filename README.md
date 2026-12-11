@@ -160,6 +160,13 @@ and submitting pull requests, and follow our [Code of Conduct](CODE_OF_CONDUCT.m
 For suspected vulnerabilities or credential exposure, use the private reporting
 instructions in our [security policy](SECURITY.md).
 
+## Architecture and limitations
+
+- **Claude Desktop lifecycle synchronization:** `scripts/Launch-ClaudeWithMonitor.ps1` (and the silent `scripts/Launch-ClaudeWithMonitor.vbs` wrapper) starts the Claude Desktop MSIX package (`explorer.exe shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude`) alongside `claude-code-usage-monitor.exe`. When `exit_with_claude` is `true` in `settings.json` (default), the monitor closes via `WM_CLOSE` once `claude.exe` has been seen running and remains absent for three consecutive 500 ms checks.
+- **Window visibility and API poll pausing:** `claude_visibility_mode` in `settings.json` supports `window_open` (default: visible while an unminimized, uncloaked main Claude Desktop window exists), `foreground` (visible while Claude Desktop or the widget owns focus), and `always`. Surfaces hide via `SW_HIDE` and show via `SW_SHOWNA` without stealing keyboard focus; scheduled quota polls are deferred while hidden and resumed when the widget becomes visible again.
+- **Session context token counter:** A background tracker reads the latest non-sidechain `usage` entry from the newest top-level `<project>/*.jsonl` log under `%CLAUDE_CONFIG_DIR%\projects` or `%USERPROFILE%\.claude\projects` (ignoring `agent-*.jsonl` and `subagents/`) and exposes `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` to themes as `claude.session.context_tokens`. The built-in `Classic v1` theme shows the counter when `claude.session.context_tokens > 0` and highlights thresholds at 30k (orange) and 40k (red).
+- **Limitations:** Targets Windows 10/11 only. CI builds run `cargo build --release --locked` without modifying `Cargo.toml` or `Cargo.lock`, and outbound network requests stay restricted to `poller/` and `updater/`.
+
 ## License
 
 Licensed under the [MIT License](LICENSE).

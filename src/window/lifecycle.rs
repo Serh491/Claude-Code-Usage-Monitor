@@ -134,6 +134,10 @@ pub(super) unsafe extern "system" fn controller_wnd_proc(
             schedule_reconcile(hwnd);
             LRESULT(0)
         }
+        native_interop::WM_APP_CLAUDE_VISIBILITY
+        | native_interop::WM_APP_CONTEXT_TOKENS_UPDATED => {
+            dispatch_to_surface(msg, wparam, lparam)
+        }
         _ if (WM_APP..WM_APP_RECONCILE).contains(&msg) => dispatch_to_surface(msg, wparam, lparam),
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }

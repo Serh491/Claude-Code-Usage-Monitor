@@ -300,3 +300,4 @@ Usage values are `<owner>.<window>.<field>`, such as `claude.session.percentage`
 | `reset.minutes` | Minutes until reset | `claude.session.reset.minutes` | `135` |
 | `reset.hours` | Hours until reset | `claude.session.reset.hours` | `2.25` |
 | `reset.days` | Days until reset | `claude.session.reset.days` | `0.0938` |
+| `context_tokens` | Current session context tokens from local Claude logs | `claude.session.context_tokens` | `0` |

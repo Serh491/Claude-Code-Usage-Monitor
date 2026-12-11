@@ -92,6 +92,19 @@ pub struct SettingsFile {
     pub lock_taskbar: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement_override: Option<PlacementOverride>,
+    #[serde(default = "default_true")]
+    pub exit_with_claude: bool,
+    #[serde(default)]
+    pub claude_visibility_mode: ClaudeVisibilityMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudeVisibilityMode {
+    Always,
+    #[default]
+    WindowOpen,
+    Foreground,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +166,8 @@ impl Default for SettingsFile {
             floating_card_opacity: None,
             lock_taskbar: false,
             placement_override: None,
+            exit_with_claude: true,
+            claude_visibility_mode: ClaudeVisibilityMode::WindowOpen,
         }
     }
 }
@@ -837,6 +852,31 @@ mod tests {
             assert!(!reloaded.provider_enabled(ProviderId::Antigravity));
             assert!(!reloaded.antigravity_gemini_enabled());
             assert!(!reloaded.antigravity_external_enabled());
+        }
+    }
+
+    #[test]
+    fn claude_desktop_integration_defaults_and_round_trips() {
+        let legacy = decode_settings("{}").unwrap();
+        assert!(legacy.exit_with_claude);
+        assert_eq!(
+            legacy.claude_visibility_mode,
+            ClaudeVisibilityMode::WindowOpen
+        );
+
+        for mode in [
+            ClaudeVisibilityMode::Always,
+            ClaudeVisibilityMode::WindowOpen,
+            ClaudeVisibilityMode::Foreground,
+        ] {
+            let settings = SettingsFile {
+                exit_with_claude: false,
+                claude_visibility_mode: mode,
+                ..Default::default()
+            };
+            let decoded = decode_settings(&settings_json(&settings).to_string()).unwrap();
+            assert!(!decoded.exit_with_claude);
+            assert_eq!(decoded.claude_visibility_mode, mode);
         }
     }
 }

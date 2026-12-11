@@ -57,6 +57,11 @@ pub(super) fn state_for(theme: ThemeDocument, placement: PlacementOverride) -> A
         hovered_mouse_layer: None,
         pending_mouse_click: None,
         suppress_next_left_up: false,
+        exit_with_claude: true,
+        claude_visibility_mode: ClaudeVisibilityMode::WindowOpen,
+        claude_hidden: false,
+        poll_deferred_while_hidden: false,
+        claude_context_tokens: 0,
     }
 }
 

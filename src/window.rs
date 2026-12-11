@@ -26,8 +26,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app_settings::{
-    self, load_settings, save_settings, LegacyPlacement, PlacementOverride, SettingsFile,
-    POLL_15_MIN, POLL_15_MIN_SECONDS, POLL_1_HOUR, POLL_1_HOUR_SECONDS, POLL_1_MIN,
+    self, load_settings, save_settings, ClaudeVisibilityMode, LegacyPlacement, PlacementOverride,
+    SettingsFile, POLL_15_MIN, POLL_15_MIN_SECONDS, POLL_1_HOUR, POLL_1_HOUR_SECONDS, POLL_1_MIN,
     POLL_1_MIN_SECONDS, POLL_5_MIN, POLL_5_MIN_SECONDS,
 };
 use crate::context_menu::{self, ContextMenuAction, ContextMenuItem, ContextMenuItemKind};
@@ -151,6 +151,11 @@ struct AppState {
     hovered_mouse_layer: Option<(usize, String)>,
     pending_mouse_click: Option<PendingMouseClick>,
     suppress_next_left_up: bool,
+    exit_with_claude: bool,
+    claude_visibility_mode: ClaudeVisibilityMode,
+    claude_hidden: bool,
+    poll_deferred_while_hidden: bool,
+    claude_context_tokens: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -384,6 +389,7 @@ fn theme_runtime_from_state(state: &AppState) -> ThemeRuntime {
             state.show_antigravity_external,
             state.crossfade_opacity,
         )
+        .with_claude_context_tokens(state.claude_context_tokens)
 }
 
 /// A transient outage can keep presenting the last real reading while its
@@ -623,6 +629,8 @@ fn save_state_settings() {
         persisted.placement_override = s.placement_override.clone();
         persisted.floating_card_opacity = s.floating_card_opacity;
         persisted.lock_taskbar = s.lock_taskbar;
+        persisted.exit_with_claude = s.exit_with_claude;
+        persisted.claude_visibility_mode = s.claude_visibility_mode;
         // The dashboard process owns its dimensions, so leave the freshly
         // loaded values unchanged when monitor actions persist settings.
         if let Err(error) = save_settings(&persisted) {
@@ -1127,6 +1135,8 @@ pub fn run() {
         diagnose::log(format!("controller window created hwnd={controller:?}"));
 
         let is_dark = theme::is_dark_mode();
+        let initial_hidden =
+            !no_poll && claude_desktop::initial_hidden_state(settings.claude_visibility_mode);
         {
             let mut state = lock_state();
             *state = Some(AppState {
@@ -1187,6 +1197,11 @@ pub fn run() {
                 hovered_mouse_layer: None,
                 pending_mouse_click: None,
                 suppress_next_left_up: false,
+                exit_with_claude: settings.exit_with_claude,
+                claude_visibility_mode: settings.claude_visibility_mode,
+                claude_hidden: initial_hidden,
+                poll_deferred_while_hidden: initial_hidden,
+                claude_context_tokens: 0,
             });
         }
 
@@ -1245,9 +1260,12 @@ pub fn run() {
         taskbar_collision::spawn_reader();
         spawn_taskbar_watchdog();
         spawn_ui_hang_watchdog();
+        if !no_poll {
+            claude_desktop::spawn_claude_desktop_watcher(initial_hidden);
+        }
 
         // Initial poll
-        if !no_poll {
+        if !no_poll && !initial_hidden {
             diagnose::log("initial poll requested");
             request_poll(hwnd);
         }
@@ -1278,9 +1296,37 @@ pub fn run() {
     }
 }
 
+pub(super) fn hide_all_widget_surfaces() {
+    let windows = {
+        let state = lock_state();
+        let Some(state) = state.as_ref() else {
+            return;
+        };
+        std::iter::once(state.hwnd)
+            .chain(state.mirror_hwnds.iter().copied())
+            .chain(state.desktop_hwnds.iter().flatten().copied())
+            .collect::<Vec<_>>()
+    };
+    widget_tooltip::hide();
+    // SAFETY: IsWindow and ShowWindow take surface HWNDs by value with no pointers;
+    // Windows validates each handle and ignores stale ones.
+    unsafe {
+        for window in windows {
+            let hwnd = window.to_hwnd();
+            if IsWindow(Some(hwnd)).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+}
+
 /// Render every theme surface, then dispatch it to the presenter selected by
 /// its nest: DirectComposition for desktop and layered windows elsewhere.
 fn render_layered() {
+    if lock_state().as_ref().is_some_and(|state| state.claude_hidden) {
+        hide_all_widget_surfaces();
+        return;
+    }
     refresh_dpi();
     sync_surface_windows();
     let (hwnd_val, active_theme, usage_data, runtime, mirror_hwnds, desktop_hwnds) = {
@@ -1391,7 +1437,7 @@ fn render_layered() {
             // SAFETY: ShowWindow takes the surface HWND by value with no pointers; Windows
             // validates the handle.
             unsafe {
-                let _ = ShowWindow(target_hwnd, SW_SHOWNOACTIVATE);
+                let _ = ShowWindow(target_hwnd, SW_SHOWNA);
             }
         }
         render_custom_window(target_hwnd, &rendered, desktop_nested);
@@ -1400,7 +1446,7 @@ fn render_layered() {
         unsafe {
             let show = nest != SurfaceNest::Floating
                 || !foreground_is_fullscreen_on_display(positioned.placement.reference.display);
-            let _ = ShowWindow(target_hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            let _ = ShowWindow(target_hwnd, if show { SW_SHOWNA } else { SW_HIDE });
         }
     }
 
@@ -1586,6 +1632,7 @@ fn reload_external_settings(hwnd: HWND) {
     let lock_enabled;
     let antigravity_changed;
     let dual_mode;
+    let mut trigger_deferred_poll = false;
     {
         let mut state = lock_state();
         let Some(state) = state.as_mut() else {
@@ -1627,6 +1674,15 @@ fn reload_external_settings(hwnd: HWND) {
         state.floating_card_opacity = settings.floating_card_opacity;
         state.lock_taskbar = settings.lock_taskbar;
         lock_enabled = state.lock_taskbar;
+        state.exit_with_claude = settings.exit_with_claude;
+        state.claude_visibility_mode = settings.claude_visibility_mode;
+        if settings.claude_visibility_mode == ClaudeVisibilityMode::Always && state.claude_hidden {
+            state.claude_hidden = false;
+            if state.poll_deferred_while_hidden {
+                state.poll_deferred_while_hidden = false;
+                trigger_deferred_poll = true;
+            }
+        }
         apply_language_to_state(state, language_override);
     }
     if dual_mode && (antigravity_changed || providers_changed) {
@@ -1645,6 +1701,8 @@ fn reload_external_settings(hwnd: HWND) {
     }
     if providers_changed {
         request_poll(hwnd);
+    } else if trigger_deferred_poll {
+        request_scheduled_poll(hwnd);
     }
     sync_tray_icon(hwnd);
     position_at_taskbar();
@@ -1747,6 +1805,7 @@ fn tray_reposition_is_suppressed() -> bool {
 
 mod lifecycle;
 use lifecycle::{controller_for, kill_controller_timer, set_controller_timer, WM_APP_RECONCILE};
+mod claude_desktop;
 mod host_geometry;
 mod message_loop;
 use host_geometry::*;

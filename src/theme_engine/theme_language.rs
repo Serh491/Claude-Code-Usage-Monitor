@@ -1354,6 +1354,10 @@ pub const PROVIDER_FIELDS: &[ValueGroup] = &[
         pattern: "reset.days",
         description: "Days until reset",
     },
+    ValueGroup {
+        pattern: "context_tokens",
+        description: "Current session context tokens from local Claude logs",
+    },
 ];
 
 /// The owner (`claude`, `antigravity.gemini`, `active`, ...) a value name
