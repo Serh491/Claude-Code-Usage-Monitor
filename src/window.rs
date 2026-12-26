@@ -787,6 +787,27 @@ fn floating_frame_for_state(
     ))
 }
 
+fn dock_frame_for_taskbar(
+    state: &AppState,
+    display: native_interop::DisplayMonitor,
+    taskbar_rect: RECT,
+) -> Option<positioning::WidgetFrame> {
+    let theme = effective_theme_from_state(state)?;
+    let scale = monitor_scale(display);
+    let runtime = theme_runtime_from_state(state)
+        .with_nest(SurfaceNest::Taskbar)
+        .with_host_dimensions(
+            logical_host_dimension(taskbar_rect.right - taskbar_rect.left, scale),
+            logical_host_dimension(taskbar_rect.bottom - taskbar_rect.top, scale),
+        );
+    Some(positioning::widget_frame(
+        &theme,
+        state.data.as_ref(),
+        runtime,
+        scale,
+    ))
+}
+
 fn clear_auto_ejection(state: &mut AppState) {
     state.auto_ejected = false;
     state.auto_ejected_for_capacity = false;
@@ -1434,19 +1455,23 @@ fn render_layered() {
             continue;
         }
         if desktop_nested {
-            // SAFETY: ShowWindow takes the surface HWND by value with no pointers; Windows
-            // validates the handle.
+            // SAFETY: IsWindowVisible and ShowWindow take the surface HWND by value with no
+            // pointers; Windows validates the handle.
             unsafe {
-                let _ = ShowWindow(target_hwnd, SW_SHOWNA);
+                if !IsWindowVisible(target_hwnd).as_bool() {
+                    let _ = ShowWindow(target_hwnd, SW_SHOWNA);
+                }
             }
         }
         render_custom_window(target_hwnd, &rendered, desktop_nested);
-        // SAFETY: ShowWindow takes the surface HWND by value with no pointers; Windows
-        // validates the handle.
+        // SAFETY: IsWindowVisible and ShowWindow take the surface HWND by value with no
+        // pointers; Windows validates the handle.
         unsafe {
             let show = nest != SurfaceNest::Floating
                 || !foreground_is_fullscreen_on_display(positioned.placement.reference.display);
-            let _ = ShowWindow(target_hwnd, if show { SW_SHOWNA } else { SW_HIDE });
+            if IsWindowVisible(target_hwnd).as_bool() != show {
+                let _ = ShowWindow(target_hwnd, if show { SW_SHOWNA } else { SW_HIDE });
+            }
         }
     }
 

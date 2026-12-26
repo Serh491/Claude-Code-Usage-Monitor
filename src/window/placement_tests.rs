@@ -1142,3 +1142,45 @@ fn can_redock_at_tray(free_space: i32, width: i32) -> bool {
     };
     occupancy.can_restore(widget, 20)
 }
+
+#[test]
+fn cross_dpi_dock_rect_and_fallback_slot_fit_target_taskbar() {
+    // 200%-DPI floating rect dragged over a 100%-DPI 48px taskbar.
+    let high_dpi = RECT {
+        left: 100,
+        top: 1000,
+        right: 600,
+        bottom: 1092,
+    };
+    let docked = positioning::centered_rect(high_dpi, 250, 46);
+    assert_eq!((docked.left, docked.top), (225, 1023));
+    assert_eq!((docked.right, docked.bottom), (475, 1069));
+
+    let horizontal = RECT {
+        left: 0,
+        top: 1032,
+        right: 1920,
+        bottom: 1080,
+    };
+    let tray_h = RECT {
+        left: 1620,
+        ..horizontal
+    };
+    let slot_h = positioning::fallback_dock_slot(horizontal, Some(tray_h));
+    assert_eq!((slot_h.left, slot_h.right), (0, 1620));
+    let slot_no_tray = positioning::fallback_dock_slot(horizontal, None);
+    assert_eq!((slot_no_tray.left, slot_no_tray.right), (0, 1920));
+
+    let vertical = RECT {
+        left: 0,
+        top: 0,
+        right: 62,
+        bottom: 1080,
+    };
+    let tray_v = RECT {
+        top: 900,
+        ..vertical
+    };
+    let slot_v = positioning::fallback_dock_slot(vertical, Some(tray_v));
+    assert_eq!((slot_v.top, slot_v.bottom), (0, 900));
+}

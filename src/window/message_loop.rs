@@ -358,11 +358,10 @@ pub(super) unsafe extern "system" fn wnd_proc(
                         x: origin_x,
                         y: origin_y,
                     });
-                    let widget_w = frame.content_width;
-                    let widget_h = frame.height;
 
+                    let displays = native_interop::find_monitors();
                     let taskbars = native_interop::find_taskbars();
-                    let target_taskbar = taskbars.into_iter().find(|tb| {
+                    let target_taskbar = taskbars.iter().copied().find(|tb| {
                         let tb_rect = tb.rect;
                         let extended = RECT {
                             left: tb_rect.left - 20,
@@ -378,19 +377,40 @@ pub(super) unsafe extern "system" fn wnd_proc(
 
                     let mut snapped_pos = None;
                     let mut now_snapped = false;
-                    if let Some((taskbar, free_dock_slot)) = target_taskbar.and_then(|taskbar| {
-                        positioning::taskbar_free_dock_slot(
+                    let dock_target = target_taskbar.and_then(|taskbar| {
+                        let dock_frame = native_interop::monitor_for_taskbar(
+                            &taskbars,
+                            &displays,
                             taskbar.hwnd,
-                            taskbar.rect,
-                            virtual_rect,
                         )
-                        .map(|slot| (taskbar, slot))
-                    }) {
+                        .and_then(|handle| displays.iter().copied().find(|d| d.handle == handle))
+                        .and_then(|display| {
+                            lock_state()
+                                .as_ref()
+                                .and_then(|s| dock_frame_for_taskbar(s, display, taskbar.rect))
+                        })
+                        .unwrap_or(positioning::WidgetFrame {
+                            width: frame.width,
+                            height: frame.height,
+                            content_width: frame.content_width,
+                            inset: frame.inset,
+                        });
+                        let dock_rect = positioning::centered_rect(
+                            virtual_rect,
+                            dock_frame.content_width,
+                            dock_frame.height,
+                        );
+                        positioning::taskbar_free_dock_slot(taskbar.hwnd, taskbar.rect, dock_rect)
+                            .map(|slot| (taskbar, slot, dock_frame, dock_rect))
+                    });
+                    if let Some((taskbar, free_dock_slot, dock_frame, dock_rect)) = dock_target {
+                        let dock_w = dock_frame.content_width;
+                        let dock_h = dock_frame.height;
                         let capacity_ok = positioning::is_taskbar_capacity_sufficient(
                             taskbar.rect,
                             free_dock_slot,
-                            widget_w,
-                            widget_h,
+                            dock_w,
+                            dock_h,
                         );
                         if capacity_ok {
                             let was_snapped = {
@@ -398,7 +418,7 @@ pub(super) unsafe extern "system" fn wnd_proc(
                                 state.as_ref().is_some_and(|s| s.is_snapped)
                             };
                             if positioning::should_snap_to_slot(
-                                virtual_rect,
+                                dock_rect,
                                 free_dock_slot,
                                 was_snapped,
                             ) {
@@ -406,22 +426,21 @@ pub(super) unsafe extern "system" fn wnd_proc(
                                 let is_horizontal =
                                     native_interop::is_taskbar_horizontal(taskbar.rect);
                                 if is_horizontal {
-                                    let snapped_x = virtual_rect.left.clamp(
-                                        free_dock_slot.left,
-                                        free_dock_slot.right - widget_w,
-                                    ) - frame.inset;
+                                    let snapped_x = dock_rect
+                                        .left
+                                        .clamp(free_dock_slot.left, free_dock_slot.right - dock_w)
+                                        - dock_frame.inset;
                                     let snapped_y = compute_anchor_y(
                                         taskbar.rect.top,
                                         taskbar.rect.bottom - taskbar.rect.top,
-                                        widget_h,
+                                        dock_h,
                                     );
                                     snapped_pos = Some((snapped_x, snapped_y));
                                 } else {
-                                    let snapped_x = taskbar.rect.left - frame.inset;
-                                    let snapped_y = origin_y.clamp(
-                                        free_dock_slot.top,
-                                        free_dock_slot.bottom - widget_h,
-                                    );
+                                    let snapped_x = taskbar.rect.left - dock_frame.inset;
+                                    let snapped_y = dock_rect
+                                        .top
+                                        .clamp(free_dock_slot.top, free_dock_slot.bottom - dock_h);
                                     snapped_pos = Some((snapped_x, snapped_y));
                                 }
                             }
@@ -518,67 +537,80 @@ pub(super) unsafe extern "system" fn wnd_proc(
                     x: widget_rect.left,
                     y: widget_rect.top,
                 });
-                let widget_w = current_frame.content_width;
-                let widget_h = current_frame.height;
 
+                let displays = native_interop::find_monitors();
                 let taskbars = native_interop::find_taskbars();
                 let target_dock = taskbars.iter().enumerate().find_map(|(idx, tb)| {
+                    let handle =
+                        native_interop::monitor_for_taskbar(&taskbars, &displays, tb.hwnd)?;
+                    let display = displays.iter().copied().find(|d| d.handle == handle)?;
+                    let dock_frame = lock_state()
+                        .as_ref()
+                        .and_then(|s| dock_frame_for_taskbar(s, display, tb.rect))
+                        .unwrap_or(positioning::WidgetFrame {
+                            width: current_frame.width,
+                            height: current_frame.height,
+                            content_width: current_frame.content_width,
+                            inset: current_frame.inset,
+                        });
+                    let dock_rect = positioning::centered_rect(
+                        widget_rect,
+                        dock_frame.content_width,
+                        dock_frame.height,
+                    );
                     let free_dock_slot =
-                        positioning::taskbar_free_dock_slot(tb.hwnd, tb.rect, widget_rect)?;
+                        positioning::taskbar_free_dock_slot(tb.hwnd, tb.rect, dock_rect)?;
                     let capacity_ok = positioning::is_taskbar_capacity_sufficient(
                         tb.rect,
                         free_dock_slot,
-                        widget_w,
-                        widget_h,
+                        dock_frame.content_width,
+                        dock_frame.height,
                     );
                     if !capacity_ok {
                         return None;
                     }
                     if positioning::should_snap_to_slot(
-                        widget_rect,
+                        dock_rect,
                         free_dock_slot,
                         released.snapped,
                     ) {
-                        Some((idx, tb, free_dock_slot))
+                        Some((idx, tb, free_dock_slot, dock_frame, dock_rect, handle))
                     } else {
                         None
                     }
                 });
 
-                if let Some((target_idx, taskbar, free_dock_slot)) = target_dock {
-                    let displays = native_interop::find_monitors();
-                    let Some(handle) =
-                        native_interop::monitor_for_taskbar(&taskbars, &displays, taskbar.hwnd)
-                    else {
-                        render_layered();
-                        return LRESULT(0);
-                    };
+                if let Some((target_idx, taskbar, free_dock_slot, dock_frame, dock_rect, handle)) =
+                    target_dock
+                {
                     let Some(monitor_index) =
                         positioning::monitor_index_for_handle(&displays, handle)
                     else {
                         render_layered();
                         return LRESULT(0);
                     };
+                    let dock_w = dock_frame.content_width;
+                    let dock_h = dock_frame.height;
                     let tray = native_interop::find_child_window(taskbar.hwnd, "TrayNotifyWnd")
                         .and_then(native_interop::get_window_rect_safe);
                     let reference = positioning::system_tray_reference(taskbar.rect, tray);
                     const TRAY_SNAP_THRESHOLD: i32 = 8;
                     let (screen_x, screen_y, tray_offset) =
                         if native_interop::is_taskbar_horizontal(taskbar.rect) {
-                            let left = widget_rect
+                            let left = dock_rect
                                 .left
-                                .clamp(free_dock_slot.left, free_dock_slot.right - widget_w);
-                            let tray_dist = (reference.left - left - widget_w).max(0);
+                                .clamp(free_dock_slot.left, free_dock_slot.right - dock_w);
+                            let tray_dist = (reference.left - left - dock_w).max(0);
                             if tray_dist <= TRAY_SNAP_THRESHOLD {
                                 (0, 0, 0)
                             } else {
                                 ((left - taskbar.rect.left).max(1), 0, tray_dist)
                             }
                         } else {
-                            let top = widget_rect
+                            let top = dock_rect
                                 .top
-                                .clamp(free_dock_slot.top, free_dock_slot.bottom - widget_h);
-                            let tray_dist = (reference.top - top - widget_h).max(0);
+                                .clamp(free_dock_slot.top, free_dock_slot.bottom - dock_h);
+                            let tray_dist = (reference.top - top - dock_h).max(0);
                             if tray_dist <= TRAY_SNAP_THRESHOLD {
                                 (0, 0, 0)
                             } else {

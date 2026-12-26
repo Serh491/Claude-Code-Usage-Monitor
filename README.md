@@ -160,6 +160,21 @@ and submitting pull requests, and follow our [Code of Conduct](CODE_OF_CONDUCT.m
 For suspected vulnerabilities or credential exposure, use the private reporting
 instructions in our [security policy](SECURITY.md).
 
+## Deploying on another Windows PC
+
+- **Prerequisites:** Windows 10/11 and Claude Desktop installed from the MSIX package (`Claude_pzs8sxrjxfjjc!Claude`).
+- **Get the binary and launchers:** Download the `release-exe` artifact from GitHub Actions (or build `cargo build --release --locked` on a machine with Rust) and place `claude-code-usage-monitor.exe` next to the repository root or inside `scripts/` alongside `Launch-ClaudeWithMonitor.ps1`, `Launch-ClaudeWithMonitor.vbs`, and `Install-DesktopShortcut.ps1`.
+- **Create the Desktop shortcut:** Run:
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1
+  ```
+  This creates `Claude + Monitor.lnk` on the Desktop pointing to `wscript.exe` and `scripts\Launch-ClaudeWithMonitor.vbs`.
+- **Recommended `settings.json` options** (`%APPDATA%\ClaudeCodeUsageMonitor\settings.json`):
+  - `claude_visibility_mode`: `"window_open"` (default), `"foreground"`, or `"always"`.
+  - `exit_with_claude`: `true` (default) to close the monitor when all `claude.exe` processes exit.
+  - `lock_taskbar`: `true` (recommended, or enable **Lock to taskbar** in the widget menu) so the Windows taskbar does not auto-eject the widget to floating mode when app buttons or the `ctx` block widen it.
+- **Session context counter (`ctx`):** Reads only local Claude Code `.jsonl` logs under `%CLAUDE_CONFIG_DIR%\projects` or `%USERPROFILE%\.claude\projects` and hides automatically after 30 minutes without updates. Cloud Cowork sessions without a local VM do not write `.jsonl` transcripts to disk.
+
 ## Architecture and limitations
 
 - **Claude Desktop lifecycle synchronization:** `scripts/Launch-ClaudeWithMonitor.ps1` (and the silent `scripts/Launch-ClaudeWithMonitor.vbs` wrapper) starts the Claude Desktop MSIX package (`explorer.exe shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude`) alongside `claude-code-usage-monitor.exe`. When `exit_with_claude` is `true` in `settings.json` (default), the monitor closes via `WM_CLOSE` once `claude.exe` has been seen running and remains absent for three consecutive 500 ms checks.

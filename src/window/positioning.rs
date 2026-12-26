@@ -1185,39 +1185,77 @@ pub(super) fn taskbar_reposition_required(
         && !taskbar_ejection_required(taskbar, target, false, locked)
 }
 
+pub(super) fn centered_rect(reference: RECT, width: i32, height: i32) -> RECT {
+    let center_x = (reference.left + reference.right) / 2;
+    let center_y = (reference.top + reference.bottom) / 2;
+    let left = center_x - width / 2;
+    let top = center_y - height / 2;
+    RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
+}
+
+pub(super) fn fallback_dock_slot(taskbar_rect: RECT, tray: Option<RECT>) -> RECT {
+    let horizontal = native_interop::is_taskbar_horizontal(taskbar_rect);
+    let reference = system_tray_reference(taskbar_rect, tray);
+    if horizontal {
+        RECT {
+            right: reference.left.clamp(taskbar_rect.left, taskbar_rect.right),
+            ..taskbar_rect
+        }
+    } else {
+        RECT {
+            bottom: reference.top.clamp(taskbar_rect.top, taskbar_rect.bottom),
+            ..taskbar_rect
+        }
+    }
+}
+
 /// Choose a measured gap near the drag, including gaps left of centred apps.
 pub(super) fn taskbar_free_dock_slot(
     taskbar_hwnd: HWND,
     taskbar_rect: RECT,
     widget: RECT,
 ) -> Option<RECT> {
+    let widget_w = widget.right - widget.left;
+    let widget_h = widget.bottom - widget.top;
     let mut lane = widget;
     if native_interop::is_taskbar_horizontal(taskbar_rect) {
         lane.top = compute_anchor_y(
             taskbar_rect.top,
             taskbar_rect.bottom - taskbar_rect.top,
-            widget.bottom - widget.top,
+            widget_h,
         );
-        lane.bottom = lane.top + widget.bottom - widget.top;
+        lane.bottom = lane.top + widget_h;
     } else {
         lane.left = taskbar_rect.left;
-        lane.right = lane.left + widget.right - widget.left;
+        lane.right = lane.left + widget_w;
     }
-    taskbar_collision::cached(taskbar_hwnd, taskbar_rect)?
-        .free_slots(lane)
-        .into_iter()
-        .filter(|slot| {
-            is_taskbar_capacity_sufficient(
-                taskbar_rect,
-                *slot,
-                widget.right - widget.left,
-                widget.bottom - widget.top,
-            )
-        })
-        .max_by(|a, b| {
-            calculate_rect_overlap_ratio(widget, *a)
-                .total_cmp(&calculate_rect_overlap_ratio(widget, *b))
-        })
+    if let Some(occupancy) = taskbar_collision::cached(taskbar_hwnd, taskbar_rect) {
+        return occupancy
+            .free_slots(lane)
+            .into_iter()
+            .filter(|slot| {
+                is_taskbar_capacity_sufficient(taskbar_rect, *slot, widget_w, widget_h)
+            })
+            .max_by(|a, b| {
+                calculate_rect_overlap_ratio(widget, *a)
+                    .total_cmp(&calculate_rect_overlap_ratio(widget, *b))
+            });
+    }
+    // SAFETY: IsWindowVisible takes the taskbar HWND by value with no pointers.
+    let visible = unsafe { IsWindowVisible(taskbar_hwnd).as_bool() };
+    if !visible || !taskbar_collision::taskbar_shown(taskbar_rect) {
+        return None;
+    }
+    let tray = native_interop::find_child_window(taskbar_hwnd, "TrayNotifyWnd")
+        .and_then(native_interop::get_window_rect_safe)
+        .or_else(|| taskbar_collision::measured_tray(taskbar_hwnd, taskbar_rect));
+    let slot = fallback_dock_slot(taskbar_rect, tray);
+    is_taskbar_capacity_sufficient(taskbar_rect, slot, widget_w, widget_h).then_some(slot)
 }
 
 #[cfg(test)]
