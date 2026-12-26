@@ -378,23 +378,22 @@ pub(super) unsafe extern "system" fn wnd_proc(
                     let mut snapped_pos = None;
                     let mut now_snapped = false;
                     let dock_target = target_taskbar.and_then(|taskbar| {
-                        let dock_frame = native_interop::monitor_for_taskbar(
-                            &taskbars,
-                            &displays,
-                            taskbar.hwnd,
-                        )
-                        .and_then(|handle| displays.iter().copied().find(|d| d.handle == handle))
-                        .and_then(|display| {
-                            lock_state()
-                                .as_ref()
-                                .and_then(|s| dock_frame_for_taskbar(s, display, taskbar.rect))
-                        })
-                        .unwrap_or(positioning::WidgetFrame {
-                            width: frame.width,
-                            height: frame.height,
-                            content_width: frame.content_width,
-                            inset: frame.inset,
-                        });
+                        let dock_frame =
+                            native_interop::monitor_for_taskbar(&taskbars, &displays, taskbar.hwnd)
+                                .and_then(|handle| {
+                                    displays.iter().copied().find(|d| d.handle == handle)
+                                })
+                                .and_then(|display| {
+                                    lock_state().as_ref().and_then(|s| {
+                                        dock_frame_for_taskbar(s, display, taskbar.rect)
+                                    })
+                                })
+                                .unwrap_or(positioning::WidgetFrame {
+                                    width: frame.width,
+                                    height: frame.height,
+                                    content_width: frame.content_width,
+                                    inset: frame.inset,
+                                });
                         let dock_rect = positioning::centered_rect(
                             virtual_rect,
                             dock_frame.content_width,
@@ -569,11 +568,8 @@ pub(super) unsafe extern "system" fn wnd_proc(
                     if !capacity_ok {
                         return None;
                     }
-                    if positioning::should_snap_to_slot(
-                        dock_rect,
-                        free_dock_slot,
-                        released.snapped,
-                    ) {
+                    if positioning::should_snap_to_slot(dock_rect, free_dock_slot, released.snapped)
+                    {
                         Some((idx, tb, free_dock_slot, dock_frame, dock_rect, handle))
                     } else {
                         None

@@ -1344,7 +1344,10 @@ pub(super) fn hide_all_widget_surfaces() {
 /// Render every theme surface, then dispatch it to the presenter selected by
 /// its nest: DirectComposition for desktop and layered windows elsewhere.
 fn render_layered() {
-    if lock_state().as_ref().is_some_and(|state| state.claude_hidden) {
+    if lock_state()
+        .as_ref()
+        .is_some_and(|state| state.claude_hidden)
+    {
         hide_all_widget_surfaces();
         return;
     }

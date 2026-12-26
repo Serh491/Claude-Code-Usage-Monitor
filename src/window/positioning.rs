@@ -1238,9 +1238,7 @@ pub(super) fn taskbar_free_dock_slot(
         return occupancy
             .free_slots(lane)
             .into_iter()
-            .filter(|slot| {
-                is_taskbar_capacity_sufficient(taskbar_rect, *slot, widget_w, widget_h)
-            })
+            .filter(|slot| is_taskbar_capacity_sufficient(taskbar_rect, *slot, widget_w, widget_h))
             .max_by(|a, b| {
                 calculate_rect_overlap_ratio(widget, *a)
                     .total_cmp(&calculate_rect_overlap_ratio(widget, *b))
